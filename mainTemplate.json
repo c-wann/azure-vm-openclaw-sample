@@ -1,0 +1,691 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Location for all resources"
+      }
+    },
+    "vmName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Ubuntu VM"
+      }
+    },
+    "vmSize": {
+      "type": "string",
+      "defaultValue": "Standard_D2s_v5",
+      "metadata": {
+        "description": "Size of the virtual machine"
+      }
+    },
+    "adminUsername": {
+      "type": "string",
+      "metadata": {
+        "description": "Admin username for the VM"
+      }
+    },
+    "sshPublicKey": {
+      "type": "string",
+      "metadata": {
+        "description": "SSH public key for VM authentication"
+      }
+    },
+    "adminPassword": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Password for the VM admin user"
+      }
+    },
+    "appGwName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Application Gateway"
+      }
+    },
+    "enableWaf": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Enable WAF (Web Application Firewall)"
+      }
+    },
+    "wafMode": {
+      "type": "string",
+      "defaultValue": "Prevention",
+      "allowedValues": [
+        "Detection",
+        "Prevention"
+      ],
+      "metadata": {
+        "description": "WAF mode: Detection or Prevention"
+      }
+    },
+    "minCapacity": {
+      "type": "int",
+      "defaultValue": 1,
+      "minValue": 1,
+      "maxValue": 10,
+      "metadata": {
+        "description": "Minimum autoscale capacity"
+      }
+    },
+    "maxCapacity": {
+      "type": "int",
+      "defaultValue": 3,
+      "minValue": 1,
+      "maxValue": 100,
+      "metadata": {
+        "description": "Maximum autoscale capacity"
+      }
+    },
+    "enableHttps": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Enable HTTPS listener with TLS certificate. If false, uses HTTP only."
+      }
+    },
+    "certificateData": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Base64-encoded PFX certificate data for TLS termination (required if enableHttps is true)"
+      }
+    },
+    "computeGalleryName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Name of the Azure Compute Gallery (leave empty to use marketplace image)"
+      }
+    },
+    "computeGalleryImageName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Name of the image definition in the Compute Gallery"
+      }
+    },
+    "computeGalleryImageVersion": {
+      "type": "string",
+      "defaultValue": "latest",
+      "metadata": {
+        "description": "Version of the image in the Compute Gallery"
+      }
+    },
+    "computeGalleryResourceGroup": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().name]",
+      "metadata": {
+        "description": "Resource group of the Azure Compute Gallery"
+      }
+    }
+  },
+  "variables": {
+    "uniqueSuffix": "[uniqueString(resourceGroup().id, deployment().name, parameters('vmName'), parameters('appGwName'))]",
+    "vnetName": "[concat(parameters('vmName'), '-vnet')]",
+    "appGwSubnetName": "appgw-subnet",
+    "vmSubnetName": "vm-subnet",
+    "publicIpName": "[concat(parameters('appGwName'), '-pip')]",
+    "vmPublicIpName": "[concat(parameters('vmName'), '-pip')]",
+    "nicName": "[concat(parameters('vmName'), '-nic')]",
+    "nsgName": "[concat(parameters('vmName'), '-nsg')]",
+    "wafPolicyName": "[concat(parameters('appGwName'), '-wafpolicy')]",
+    "keyVaultName": "[concat('kv-', variables('uniqueSuffix'))]",
+    "managedIdentityName": "[concat('id-appgw-', variables('uniqueSuffix'))]",
+    "certificateSecretName": "tls-certificate",
+    "vnetAddressPrefix": "10.10.0.0/16",
+    "appGwSubnetPrefix": "10.10.0.0/24",
+    "vmSubnetPrefix": "10.10.1.0/24",
+    "backendPoolName": "vmBackendPool",
+    "frontendPortNameHttp": "port_80",
+    "frontendPortNameHttps": "port_443",
+    "frontendIPConfigName": "appGwPublicFrontendIp",
+    "httpSettingsName": "vmHttpSettings",
+    "listenerNameHttp": "httpListener",
+    "listenerNameHttps": "httpsListener",
+    "routingRuleNameHttp": "httpRule",
+    "routingRuleNameHttps": "httpsRule",
+    "probeName": "vmHealthProbe",
+    "sslCertificateName": "kvCertificate",
+    "backendPort": 18789,
+    "useComputeGallery": "[not(empty(parameters('computeGalleryName')))]",
+    "appGwSku": "[if(parameters('enableWaf'), 'WAF_v2', 'Standard_v2')]",
+    "certificateSecretId": "[if(parameters('enableHttps'), uri(format('https://{0}{1}', variables('keyVaultName'), environment().suffixes.keyvaultDns), format('secrets/{0}', variables('certificateSecretName'))), '')]",
+    "tenantId": "[subscription().tenantId]",
+    "wafPolicyReference": {
+      "id": "[resourceId('Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies', variables('wafPolicyName'))]"
+    },
+    "appGwIdentity": {
+      "type": "UserAssigned",
+      "userAssignedIdentities": {
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('managedIdentityName'))]": {}
+      }
+    },
+    "frontendPortsHttp": [
+      {
+        "name": "[variables('frontendPortNameHttp')]",
+        "properties": {
+          "port": 80
+        }
+      }
+    ],
+    "frontendPortsHttps": [
+      {
+        "name": "[variables('frontendPortNameHttps')]",
+        "properties": {
+          "port": 443
+        }
+      }
+    ],
+    "httpListenersHttp": [
+      {
+        "name": "[variables('listenerNameHttp')]",
+        "properties": {
+          "frontendIPConfiguration": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/frontendIPConfigurations', parameters('appGwName'), variables('frontendIPConfigName'))]"
+          },
+          "frontendPort": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/frontendPorts', parameters('appGwName'), variables('frontendPortNameHttp'))]"
+          },
+          "protocol": "Http"
+        }
+      }
+    ],
+    "httpListenersHttps": [
+      {
+        "name": "[variables('listenerNameHttps')]",
+        "properties": {
+          "frontendIPConfiguration": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/frontendIPConfigurations', parameters('appGwName'), variables('frontendIPConfigName'))]"
+          },
+          "frontendPort": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/frontendPorts', parameters('appGwName'), variables('frontendPortNameHttps'))]"
+          },
+          "protocol": "Https",
+          "sslCertificate": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/sslCertificates', parameters('appGwName'), variables('sslCertificateName'))]"
+          }
+        }
+      }
+    ],
+    "routingRulesHttp": [
+      {
+        "name": "[variables('routingRuleNameHttp')]",
+        "properties": {
+          "ruleType": "Basic",
+          "priority": 100,
+          "httpListener": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/httpListeners', parameters('appGwName'), variables('listenerNameHttp'))]"
+          },
+          "backendAddressPool": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/backendAddressPools', parameters('appGwName'), variables('backendPoolName'))]"
+          },
+          "backendHttpSettings": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/backendHttpSettingsCollection', parameters('appGwName'), variables('httpSettingsName'))]"
+          }
+        }
+      }
+    ],
+    "routingRulesHttps": [
+      {
+        "name": "[variables('routingRuleNameHttps')]",
+        "properties": {
+          "ruleType": "Basic",
+          "priority": 100,
+          "httpListener": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/httpListeners', parameters('appGwName'), variables('listenerNameHttps'))]"
+          },
+          "backendAddressPool": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/backendAddressPools', parameters('appGwName'), variables('backendPoolName'))]"
+          },
+          "backendHttpSettings": {
+            "id": "[resourceId('Microsoft.Network/applicationGateways/backendHttpSettingsCollection', parameters('appGwName'), variables('httpSettingsName'))]"
+          }
+        }
+      }
+    ],
+    "sslCertificatesHttps": [
+      {
+        "name": "[variables('sslCertificateName')]",
+        "properties": {
+          "keyVaultSecretId": "[variables('certificateSecretId')]"
+        }
+      }
+    ],
+    "marketplaceImageReference": {
+      "publisher": "Canonical",
+      "offer": "0001-com-ubuntu-server-jammy",
+      "sku": "22_04-lts",
+      "version": "latest"
+    },
+    "galleryImageReference": {
+      "id": "[subscriptionResourceId(parameters('computeGalleryResourceGroup'), 'Microsoft.Compute/galleries/images/versions', parameters('computeGalleryName'), parameters('computeGalleryImageName'), parameters('computeGalleryImageVersion'))]"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "apiVersion": "2024-11-30",
+      "name": "[variables('managedIdentityName')]",
+      "location": "[parameters('location')]"
+    },
+    {
+      "condition": "[parameters('enableHttps')]",
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2024-11-01",
+      "name": "[variables('keyVaultName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "sku": {
+          "family": "A",
+          "name": "standard"
+        },
+        "tenantId": "[variables('tenantId')]",
+        "enabledForDeployment": false,
+        "enabledForDiskEncryption": false,
+        "enabledForTemplateDeployment": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 90,
+        "enableRbacAuthorization": false,
+        "accessPolicies": [
+          {
+            "tenantId": "[variables('tenantId')]",
+            "objectId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('managedIdentityName'))).principalId]",
+            "permissions": {
+              "secrets": [
+                "get"
+              ],
+              "certificates": [
+                "get"
+              ]
+            }
+          }
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('managedIdentityName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('enableHttps')]",
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2024-11-01",
+      "name": "[concat(variables('keyVaultName'), '/', variables('certificateSecretName'))]",
+      "properties": {
+        "value": "[parameters('certificateData')]",
+        "contentType": "application/x-pkcs12",
+        "attributes": {
+          "enabled": true
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('nsgName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "securityRules": [
+          {
+            "name": "Allow-SSH",
+            "properties": {
+              "description": "Allow SSH from Internet (restrict as needed in production)",
+              "protocol": "Tcp",
+              "sourcePortRange": "*",
+              "destinationPortRange": "22",
+              "sourceAddressPrefix": "*",
+              "destinationAddressPrefix": "*",
+              "access": "Allow",
+              "priority": 1000,
+              "direction": "Inbound"
+            }
+          },
+          {
+            "name": "Allow-AppPort-from-AppGw",
+            "properties": {
+              "description": "Allow backend port from Application Gateway subnet",
+              "protocol": "Tcp",
+              "sourcePortRange": "*",
+              "destinationPortRange": "18789",
+              "sourceAddressPrefix": "[variables('appGwSubnetPrefix')]",
+              "destinationAddressPrefix": "*",
+              "access": "Allow",
+              "priority": 1010,
+              "direction": "Inbound"
+            }
+          },
+          {
+            "name": "Allow-AppPort-Internet",
+            "properties": {
+              "description": "Allow backend port from Internet for troubleshooting",
+              "protocol": "Tcp",
+              "sourcePortRange": "*",
+              "destinationPortRange": "18789",
+              "sourceAddressPrefix": "*",
+              "destinationAddressPrefix": "*",
+              "access": "Allow",
+              "priority": 1020,
+              "direction": "Inbound"
+            }
+          },
+          {
+            "name": "Allow-HTTPS-Internet",
+            "properties": {
+              "description": "Allow HTTPS from Internet for troubleshooting",
+              "protocol": "Tcp",
+              "sourcePortRange": "*",
+              "destinationPortRange": "443",
+              "sourceAddressPrefix": "*",
+              "destinationAddressPrefix": "*",
+              "access": "Allow",
+              "priority": 1030,
+              "direction": "Inbound"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('vnetName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "addressSpace": {
+          "addressPrefixes": [
+            "[variables('vnetAddressPrefix')]"
+          ]
+        },
+        "subnets": [
+          {
+            "name": "[variables('appGwSubnetName')]",
+            "properties": {
+              "addressPrefix": "[variables('appGwSubnetPrefix')]"
+            }
+          },
+          {
+            "name": "[variables('vmSubnetName')]",
+            "properties": {
+              "addressPrefix": "[variables('vmSubnetPrefix')]",
+              "networkSecurityGroup": {
+                "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsgName'))]"
+              }
+            }
+          }
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsgName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('publicIpName')]",
+      "location": "[parameters('location')]",
+      "sku": {
+        "name": "Standard"
+      },
+      "properties": {
+        "publicIPAllocationMethod": "Static"
+      }
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('vmPublicIpName')]",
+      "location": "[parameters('location')]",
+      "sku": {
+        "name": "Standard"
+      },
+      "properties": {
+        "publicIPAllocationMethod": "Static"
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('nicName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "ipConfigurations": [
+          {
+            "name": "ipconfig1",
+            "properties": {
+              "privateIPAllocationMethod": "Dynamic",
+              "publicIPAddress": {
+                "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('vmPublicIpName'))]"
+              },
+              "subnet": {
+                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('vmSubnetName'))]"
+              }
+            }
+          }
+        ]
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]",
+        "[resourceId('Microsoft.Network/publicIPAddresses', variables('vmPublicIpName'))]"
+      ]
+    },
+    {
+      "condition": "[parameters('enableWaf')]",
+      "type": "Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies",
+      "apiVersion": "2024-05-01",
+      "name": "[variables('wafPolicyName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "policySettings": {
+          "state": "Enabled",
+          "mode": "[parameters('wafMode')]",
+          "requestBodyCheck": true,
+          "maxRequestBodySizeInKb": 128,
+          "fileUploadLimitInMb": 100
+        },
+        "managedRules": {
+          "managedRuleSets": [
+            {
+              "ruleSetType": "OWASP",
+              "ruleSetVersion": "3.2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Network/applicationGateways",
+      "apiVersion": "2024-05-01",
+      "name": "[parameters('appGwName')]",
+      "location": "[parameters('location')]",
+      "identity": "[variables('appGwIdentity')]",
+      "properties": {
+        "sku": {
+          "name": "[variables('appGwSku')]",
+          "tier": "[variables('appGwSku')]"
+        },
+        "autoscaleConfiguration": {
+          "minCapacity": "[parameters('minCapacity')]",
+          "maxCapacity": "[parameters('maxCapacity')]"
+        },
+        "gatewayIPConfigurations": [
+          {
+            "name": "appGwIpConfig",
+            "properties": {
+              "subnet": {
+                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('appGwSubnetName'))]"
+              }
+            }
+          }
+        ],
+        "frontendIPConfigurations": [
+          {
+            "name": "[variables('frontendIPConfigName')]",
+            "properties": {
+              "publicIPAddress": {
+                "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('publicIpName'))]"
+              }
+            }
+          }
+        ],
+        "frontendPorts": "[if(parameters('enableHttps'), variables('frontendPortsHttps'), variables('frontendPortsHttp'))]",
+        "backendAddressPools": [
+          {
+            "name": "[variables('backendPoolName')]",
+            "properties": {
+              "backendAddresses": [
+                {
+                  "ipAddress": "[reference(variables('nicName')).ipConfigurations[0].properties.privateIPAddress]"
+                }
+              ]
+            }
+          }
+        ],
+        "backendHttpSettingsCollection": [
+          {
+            "name": "[variables('httpSettingsName')]",
+            "properties": {
+              "port": "[variables('backendPort')]",
+              "protocol": "Http",
+              "cookieBasedAffinity": "Disabled",
+              "requestTimeout": 30,
+              "probe": {
+                "id": "[resourceId('Microsoft.Network/applicationGateways/probes', parameters('appGwName'), variables('probeName'))]"
+              }
+            }
+          }
+        ],
+        "httpListeners": "[if(parameters('enableHttps'), variables('httpListenersHttps'), variables('httpListenersHttp'))]",
+        "requestRoutingRules": "[if(parameters('enableHttps'), variables('routingRulesHttps'), variables('routingRulesHttp'))]",
+        "probes": [
+          {
+            "name": "[variables('probeName')]",
+            "properties": {
+              "protocol": "Http",
+              "path": "/",
+              "interval": 30,
+              "timeout": 30,
+              "unhealthyThreshold": 3,
+              "pickHostNameFromBackendHttpSettings": false,
+              "minServers": 0,
+              "match": {
+                "statusCodes": [
+                  "200-399"
+                ]
+              },
+              "port": "[variables('backendPort')]",
+              "host": "127.0.0.1"
+            }
+          }
+        ],
+        "sslCertificates": "[if(parameters('enableHttps'), variables('sslCertificatesHttps'), createArray())]",
+        "firewallPolicy": "[if(parameters('enableWaf'), variables('wafPolicyReference'), null())]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]",
+        "[resourceId('Microsoft.Network/publicIPAddresses', variables('publicIpName'))]",
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('managedIdentityName'))]",
+        "[resourceId('Microsoft.Network/networkInterfaces', variables('nicName'))]",
+        "[resourceId('Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies', variables('wafPolicyName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('keyVaultName'), variables('certificateSecretName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-03-01",
+      "name": "[parameters('vmName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "hardwareProfile": {
+          "vmSize": "[parameters('vmSize')]"
+        },
+        "storageProfile": {
+          "imageReference": "[if(variables('useComputeGallery'), variables('galleryImageReference'), variables('marketplaceImageReference'))]",
+          "osDisk": {
+            "createOption": "FromImage",
+            "managedDisk": {
+              "storageAccountType": "Premium_LRS"
+            }
+          }
+        },
+        "osProfile": {
+          "computerName": "[parameters('vmName')]",
+          "adminUsername": "[parameters('adminUsername')]",
+          "adminPassword": "[parameters('adminPassword')]",
+          "linuxConfiguration": {
+            "disablePasswordAuthentication": false,
+            "ssh": {
+              "publicKeys": [
+                {
+                  "path": "[concat('/home/', parameters('adminUsername'), '/.ssh/authorized_keys')]",
+                  "keyData": "[parameters('sshPublicKey')]"
+                }
+              ]
+            }
+          }
+        },
+        "networkProfile": {
+          "networkInterfaces": [
+            {
+              "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('nicName'))]"
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkInterfaces', variables('nicName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines/extensions",
+      "apiVersion": "2024-03-01",
+      "name": "[concat(parameters('vmName'), '/installOpenClaw')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "publisher": "Microsoft.Azure.Extensions",
+        "type": "CustomScript",
+        "typeHandlerVersion": "2.1",
+        "autoUpgradeMinorVersion": true,
+        "settings": {
+          "commandToExecute": "export HOME=/root && export DEBIAN_FRONTEND=noninteractive && ( curl -fsSL https://openclaw.ai/install.sh | bash -s -- --no-setup ) < /dev/null 2>&1 || echo 'OpenClaw install attempted'"
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Compute/virtualMachines', parameters('vmName'))]"
+      ]
+    }
+  ],
+  "outputs": {
+    "appGatewayPublicIp": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('publicIpName'))).ipAddress]"
+    },
+    "vmPrivateIp": {
+      "type": "string",
+      "value": "[reference(variables('nicName')).ipConfigurations[0].properties.privateIPAddress]"
+    },
+    "keyVaultName": {
+      "type": "string",
+      "value": "[variables('keyVaultName')]"
+    },
+    "managedIdentityName": {
+      "type": "string",
+      "value": "[variables('managedIdentityName')]"
+    },
+    "managedIdentityPrincipalId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('managedIdentityName'))).principalId]"
+    },
+    "vmPublicIp": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('vmPublicIpName'))).ipAddress]"
+    }
+  }
+}

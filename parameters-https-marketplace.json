@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "vmName": {
+      "value": "openclaw-vm"
+    },
+    "vmSize": {
+      "value": "Standard_D2s_v5"
+    },
+    "adminUsername": {
+      "value": "azureuser"
+    },
+    "sshPublicKey": {
+      "value": "ssh-rsa (replace with your SSH public key)"
+    },
+    "appGwName": {
+      "value": "appgw-openclaw"
+    },
+    "enableWaf": {
+      "value": true
+    },
+    "wafMode": {
+      "value": "Prevention"
+    },
+    "minCapacity": {
+      "value": 1
+    },
+    "maxCapacity": {
+      "value": 3
+    },
+    "enableHttps": {
+      "value": true
+    },
+    "certificateData": {
+      "value": "<BASE64_ENCODED_PFX_CERTIFICATE_HERE>"
+    },
+    "certificatePassword": {
+      "value": "<CERTIFICATE_PASSWORD_HERE_IF_ANY>"
+    },
+    "computeGalleryName": {
+      "value": ""
+    },
+    "computeGalleryImageName": {
+      "value": ""
+    },
+    "computeGalleryImageVersion": {
+      "value": "latest"
+    },
+    "computeGalleryResourceGroup": {
+      "value": ""
+    }
+  }
+}

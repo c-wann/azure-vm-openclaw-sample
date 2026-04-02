@@ -1,0 +1,103 @@
+# Azure Marketplace Solution Template .gitignore
+
+# Parameters files (may contain secrets)
+parameters.json
+*.parameters.json
+local.parameters.json
+
+# Package files
+*.zip
+solution-template.zip
+
+# Azure CLI output
+deployment-output.json
+*.deployment.json
+
+# Certificates and keys (never commit these)
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
+
+# VS Code
+.vscode/
+*.code-workspace
+.history/
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+
+# JetBrains IDEs
+.idea/
+*.iml
+*.iws
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# Linux
+*~
+.directory
+.Trash-*
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# Local environment files
+.env
+.env.local
+.env.*.local
+
+# Node modules (if using any tooling)
+node_modules/
+package-lock.json
+yarn.lock
+
+# Python (if using any tooling)
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# ARM-TTK test results
+Test-*.xml
+TestResults/
+
+# Local testing
+test-deployment/
+local-test/

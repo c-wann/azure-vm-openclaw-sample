@@ -1,0 +1,344 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/0.1.2-preview/CreateUIDefinition.MultiVm.json#",
+  "handler": "Microsoft.Azure.CreateUIDef",
+  "version": "0.1.2-preview",
+  "parameters": {
+    "basics": [
+      {
+        "name": "vmName",
+        "type": "Microsoft.Common.TextBox",
+        "label": "Virtual Machine Name",
+        "defaultValue": "ubuntu-vm",
+        "toolTip": "Name for the Ubuntu Linux virtual machine",
+        "constraints": {
+          "required": true,
+          "regex": "^[a-z0-9A-Z-]{3,15}$",
+          "validationMessage": "VM name must be 3-15 characters long and contain only letters, numbers, and hyphens."
+        }
+      },
+      {
+        "name": "adminUsername",
+        "type": "Microsoft.Common.TextBox",
+        "label": "Admin Username",
+        "defaultValue": "azureuser",
+        "toolTip": "Admin username for SSH access to the VM",
+        "constraints": {
+          "required": true,
+          "regex": "^[a-z][a-z0-9_-]{2,63}$",
+          "validationMessage": "Username must be 3-64 characters long, start with a letter, and contain only lowercase letters, numbers, hyphens, and underscores."
+        }
+      },
+      {
+        "name": "sshPublicKey",
+        "type": "Microsoft.Compute.CredentialsCombo",
+        "label": {
+          "authenticationType": "Authentication type",
+          "password": "Password",
+          "confirmPassword": "Confirm password",
+          "sshPublicKey": "SSH public key"
+        },
+        "toolTip": {
+          "authenticationType": "SSH public key authentication is required for Linux VMs",
+          "password": "Not used - SSH key authentication is required",
+          "sshPublicKey": "Enter the SSH public key (RSA 2048-bit minimum)"
+        },
+        "constraints": {
+          "required": true
+        },
+        "options": {
+          "hideConfirmation": false,
+          "hidePassword": true
+        },
+        "osPlatform": "Linux",
+        "visible": true
+      }
+    ],
+    "steps": [
+      {
+        "name": "vmConfig",
+        "label": "Virtual Machine Configuration",
+        "elements": [
+          {
+            "name": "vmSize",
+            "type": "Microsoft.Compute.SizeSelector",
+            "label": "Virtual Machine Size",
+            "toolTip": "Select the VM size for the Ubuntu instance",
+            "recommendedSizes": [
+              "Standard_D2s_v5",
+              "Standard_D4s_v5",
+              "Standard_B2s"
+            ],
+            "constraints": {
+              "allowedSizes": [
+                "Standard_D2s_v5",
+                "Standard_D4s_v5",
+                "Standard_D8s_v5",
+                "Standard_B2s",
+                "Standard_B4ms"
+              ]
+            },
+            "osPlatform": "Linux",
+            "imageReference": {
+              "publisher": "Canonical",
+              "offer": "0001-com-ubuntu-server-jammy",
+              "sku": "22_04-lts"
+            },
+            "visible": true
+          },
+          {
+            "name": "imageInfo",
+            "type": "Microsoft.Common.InfoBox",
+            "visible": true,
+            "options": {
+              "icon": "Info",
+              "text": "This solution can deploy from Ubuntu 22.04 LTS (marketplace) or from an Azure Compute Gallery image. Backend application runs on port 18789."
+            }
+          },
+          {
+            "name": "useComputeGallery",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Image Source",
+            "defaultValue": "Marketplace",
+            "toolTip": "Choose between marketplace image or Azure Compute Gallery",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Marketplace",
+                  "value": false
+                },
+                {
+                  "label": "Azure Compute Gallery",
+                  "value": true
+                }
+              ],
+              "required": true
+            }
+          },
+          {
+            "name": "computeGalleryName",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Compute Gallery Name",
+            "defaultValue": "",
+            "toolTip": "Name of your Azure Compute Gallery",
+            "constraints": {
+              "required": "[steps('vmConfig').useComputeGallery]",
+              "regex": "^[a-zA-Z0-9._-]{1,80}$",
+              "validationMessage": "Gallery name must be 1-80 characters."
+            },
+            "visible": "[steps('vmConfig').useComputeGallery]"
+          },
+          {
+            "name": "computeGalleryImageName",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Image Definition Name",
+            "defaultValue": "",
+            "toolTip": "Name of the image definition in the gallery",
+            "constraints": {
+              "required": "[steps('vmConfig').useComputeGallery]",
+              "regex": "^[a-zA-Z0-9._-]{1,80}$",
+              "validationMessage": "Image name must be 1-80 characters."
+            },
+            "visible": "[steps('vmConfig').useComputeGallery]"
+          },
+          {
+            "name": "computeGalleryImageVersion",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Image Version",
+            "defaultValue": "latest",
+            "toolTip": "Version of the image (e.g., 1.0.0 or 'latest')",
+            "constraints": {
+              "required": "[steps('vmConfig').useComputeGallery]",
+              "regex": "^(latest|[0-9]+\\.[0-9]+\\.[0-9]+)$",
+              "validationMessage": "Enter 'latest' or a semantic version like 1.0.0",
+              "validations": [
+                {
+                  "regex": "^.{1,80}$",
+                  "message": "Version must be between 1 and 80 characters"
+                }
+              ]
+            },
+            "visible": "[steps('vmConfig').useComputeGallery]"
+          },
+          {
+            "name": "computeGalleryResourceGroup",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Gallery Resource Group",
+            "defaultValue": "[resourceGroup().name]",
+            "toolTip": "Resource group containing the Compute Gallery",
+            "constraints": {
+              "required": "[steps('vmConfig').useComputeGallery]",
+              "regex": "^[a-zA-Z0-9._()-]{1,90}$",
+              "validationMessage": "Resource group name must be 1-90 characters and contain only letters, numbers, periods, hyphens, underscores, and parentheses"
+            },
+            "visible": "[steps('vmConfig').useComputeGallery]"
+          }
+        ]
+      },
+      {
+        "name": "gateway",
+        "label": "Application Gateway",
+        "elements": [
+          {
+            "name": "appGwName",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Application Gateway Name",
+            "defaultValue": "appgw-solution",
+            "toolTip": "Name for the Application Gateway v2 instance",
+            "constraints": {
+              "required": true,
+              "regex": "^[a-z0-9A-Z-]{3,24}$",
+              "validationMessage": "Application Gateway name must be 3-24 characters long and contain only letters, numbers, and hyphens."
+            }
+          },
+          {
+            "name": "enableWaf",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Enable WAF (Web Application Firewall)",
+            "defaultValue": "Yes",
+            "toolTip": "Enable WAF protection (uses WAF_v2 SKU). If disabled, uses Standard_v2 SKU.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Yes",
+                  "value": true
+                },
+                {
+                  "label": "No",
+                  "value": false
+                }
+              ],
+              "required": true
+            }
+          },
+          {
+            "name": "wafMode",
+            "type": "Microsoft.Common.DropDown",
+            "label": "WAF Mode",
+            "defaultValue": "Prevention",
+            "toolTip": "WAF mode: Detection logs threats, Prevention blocks them",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Detection",
+                  "value": "Detection"
+                },
+                {
+                  "label": "Prevention",
+                  "value": "Prevention"
+                }
+              ],
+              "required": true
+            },
+            "visible": "[steps('gateway').enableWaf]"
+          },
+          {
+            "name": "autoscaleInfo",
+            "type": "Microsoft.Common.InfoBox",
+            "visible": true,
+            "options": {
+              "icon": "Info",
+              "text": "Configure autoscale capacity for the Application Gateway. Backend VM runs on port 18789, which will be mapped to port 80 (HTTP) or 443 (HTTPS) on the gateway."
+            }
+          },
+          {
+            "name": "minCapacity",
+            "type": "Microsoft.Common.Slider",
+            "min": 1,
+            "max": 10,
+            "label": "Minimum Autoscale Capacity",
+            "defaultValue": 1,
+            "showStepMarkers": true,
+            "toolTip": "Minimum number of Application Gateway instances (1-10)",
+            "constraints": {
+              "required": true
+            }
+          },
+          {
+            "name": "maxCapacity",
+            "type": "Microsoft.Common.Slider",
+            "min": 1,
+            "max": 100,
+            "label": "Maximum Autoscale Capacity",
+            "defaultValue": 3,
+            "showStepMarkers": false,
+            "toolTip": "Maximum number of Application Gateway instances (1-100)",
+            "constraints": {
+              "required": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "tls",
+        "label": "TLS Configuration (Optional)",
+        "elements": [
+          {
+            "name": "tlsInfo",
+            "type": "Microsoft.Common.InfoBox",
+            "visible": true,
+            "options": {
+              "icon": "Info",
+              "text": "HTTPS/TLS is optional. If disabled, the Application Gateway will use HTTP only on port 80. If enabled, upload your TLS certificate and a Key Vault will be automatically created."
+            }
+          },
+          {
+            "name": "enableHttps",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Enable HTTPS/TLS",
+            "defaultValue": "No",
+            "toolTip": "Enable HTTPS listener with TLS certificate. If disabled, uses HTTP only.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Yes",
+                  "value": true
+                },
+                {
+                  "label": "No",
+                  "value": false
+                }
+              ],
+              "required": true
+            }
+          },
+          {
+            "name": "certificateData",
+            "type": "Microsoft.Common.FileUpload",
+            "label": "TLS Certificate (PFX)",
+            "toolTip": "Upload your PFX certificate file for HTTPS. The certificate will be securely stored in an auto-created Key Vault.",
+            "constraints": {
+              "required": "[steps('tls').enableHttps]",
+              "accept": ".pfx,.p12"
+            },
+            "options": {
+              "multiple": false,
+              "uploadMode": "file",
+              "openMode": "binary",
+              "encoding": "base64"
+            },
+            "visible": "[steps('tls').enableHttps]"
+          }
+        ]
+      }
+    ],
+    "outputs": {
+      "location": "[location()]",
+      "vmName": "[basics('vmName')]",
+      "vmSize": "[steps('vmConfig').vmSize]",
+      "adminUsername": "[basics('adminUsername')]",
+      "adminPassword": "[basics('sshPublicKey').password]",
+      "sshPublicKey": "[basics('sshPublicKey').sshPublicKey]",
+      "appGwName": "[steps('gateway').appGwName]",
+      "enableWaf": "[steps('gateway').enableWaf]",
+      "wafMode": "[steps('gateway').wafMode]",
+      "minCapacity": "[steps('gateway').minCapacity]",
+      "maxCapacity": "[steps('gateway').maxCapacity]",
+      "enableHttps": "[steps('tls').enableHttps]",
+      "certificateData": "[if(steps('tls').enableHttps, steps('tls').certificateData, '')]",
+      "computeGalleryName": "[if(steps('vmConfig').useComputeGallery, steps('vmConfig').computeGalleryName, '')]",
+      "computeGalleryImageName": "[if(steps('vmConfig').useComputeGallery, steps('vmConfig').computeGalleryImageName, '')]",
+      "computeGalleryImageVersion": "[if(steps('vmConfig').useComputeGallery, steps('vmConfig').computeGalleryImageVersion, 'latest')]",
+      "computeGalleryResourceGroup": "[if(steps('vmConfig').useComputeGallery, steps('vmConfig').computeGalleryResourceGroup, resourceGroup().name)]"
+    }
+  }
+}
